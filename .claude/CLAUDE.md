@@ -45,8 +45,6 @@ For domain-specific tooling and per-agent playbooks, consult the relevant file:
 - **Knowledge graph** (discussions, decisions, planned features, prior incidents) → `@.claude/graphiti.md`
 - **Security audit** (OWASP, vulnerability assessment of the chat service surface) → `@.claude/security.md`
 
-GitNexus playbook is intentionally omitted — pb-chatroom is not a Magento project; the gitnexus code-graph index doesn't apply here.
-
 ## Detailed configuration
 
 <testing>
