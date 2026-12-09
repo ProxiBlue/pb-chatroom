@@ -52,6 +52,13 @@
             }
 
             function tick() {
+                // A page can hold the refresh (the grid does while threads are ticked for bulk
+                // ack), so a reload never throws away a half-made selection.
+                if (typeof window.pbRefreshHold === 'function' && window.pbRefreshHold()) {
+                    remaining = INTERVAL_SECONDS;
+                    if (countdownEl) countdownEl.textContent = 'held';
+                    return;
+                }
                 remaining -= 1;
                 if (countdownEl) countdownEl.textContent = remaining;
                 if (remaining <= 0) {

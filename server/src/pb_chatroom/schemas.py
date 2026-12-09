@@ -39,6 +39,13 @@ class ThreadCreate(BaseModel):
         return self
 
 
+class BulkAckRequest(BaseModel):
+    """Dashboard grid: ack several threads at once (on behalf of whoever still owes each ack)."""
+
+    thread_ids: list[str] = Field(..., min_length=1, max_length=500)
+    body: str = Field(default='Acked from dashboard (bulk)', min_length=1, max_length=10000)
+
+
 class MessageCreate(BaseModel):
     body: str = Field(..., min_length=1, max_length=10000)
     discussion_type: str | None = None

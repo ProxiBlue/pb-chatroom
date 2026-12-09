@@ -31,9 +31,16 @@
 {% endif %}
 <h2>Threads</h2>
 {% if threads %}
+{% set open_count = threads|selectattr('status', 'equalto', 'open')|list|length %}
+<div class="bulk-bar">
+    <label class="bulk-all-label"><input type="checkbox" id="bulk-all" {% if not open_count %}disabled{% endif %}> select all open ({{ open_count }})</label>
+    <button type="button" id="bulk-ack" disabled>ack selected (<span id="bulk-n">0</span>)</button>
+    <span id="bulk-msg" class="bulk-msg" role="status"></span>
+</div>
 <table class="threads-table">
     <thead>
         <tr>
+            <th class="sel"><span class="sr-only">Select</span></th>
             <th>Subject</th>
             <th>From</th>
             <th>For</th>
@@ -45,6 +52,11 @@
     <tbody>
     {% for thread in threads %}
         <tr class="status-{{ thread.status }}">
+            <td class="sel">
+                {%- if thread.status == 'open' -%}
+                <input type="checkbox" class="bulk-select" value="{{ thread.id }}" aria-label="Select {{ thread.subject }}">
+                {%- endif -%}
+            </td>
             <td class="subject"><a href="/threads/{{ thread.id }}">{{ thread.subject }}</a></td>
             <td class="participant">{{ thread.created_by }}</td>
             <td class="participant">
@@ -94,7 +106,90 @@
     .threads-table tr.status-open + tr.status-acked > td {
         border-top: 3px solid #ccc;
     }
+
+    /* Bulk ack: tick rows (shift-click ticks a range), then "ack selected". */
+    .threads-table th.sel, .threads-table td.sel { width: 1.8rem; text-align: center; padding: 0.4rem 0.3rem; }
+    .threads-table td.sel input, .bulk-bar input { width: 1.05rem; height: 1.05rem; cursor: pointer; vertical-align: middle; }
+    .threads-table tr.selected > td { background: #e8f0fe; }
+    .bulk-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin: 0.25rem 0 0.5rem; }
+    .bulk-all-label { cursor: pointer; font-size: 0.9em; }
+    #bulk-ack { font-family: inherit; font-size: 0.85em; padding: 0.2rem 0.7rem; cursor: pointer;
+                border: 1px solid #0066cc; background: #fff; color: #0066cc; border-radius: 3px; }
+    #bulk-ack:hover:not(:disabled) { background: #0066cc; color: #fff; }
+    #bulk-ack:disabled { opacity: 0.45; cursor: default; }
+    .bulk-msg { font-size: 0.85em; }
+    .bulk-msg.ok { color: #2e7d32; }
+    .bulk-msg.err { color: #c62828; }
+    .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 </style>
+<script>
+    (function () {
+        const boxes = Array.from(document.querySelectorAll('.bulk-select'));
+        const all = document.getElementById('bulk-all');
+        const btn = document.getElementById('bulk-ack');
+        const nEl = document.getElementById('bulk-n');
+        const msg = document.getElementById('bulk-msg');
+        let last = null;
+
+        const picked = () => boxes.filter(b => b.checked);
+        // base.html asks before each auto-refresh: hold it while anything is ticked or an ack is running.
+        let busy = false;
+        window.pbRefreshHold = () => busy || picked().length > 0;
+
+        function sync() {
+            const n = picked().length;
+            nEl.textContent = n;
+            btn.disabled = busy || n === 0;
+            all.checked = n > 0 && n === boxes.length;
+            all.indeterminate = n > 0 && n < boxes.length;
+            boxes.forEach(b => b.closest('tr').classList.toggle('selected', b.checked));
+        }
+
+        boxes.forEach((b, i) => b.addEventListener('click', e => {
+            if (e.shiftKey && last !== null && last !== i) {
+                const [lo, hi] = last < i ? [last, i] : [i, last];
+                for (let k = lo; k <= hi; k++) boxes[k].checked = b.checked;
+            }
+            last = i;
+            sync();
+        }));
+        all.addEventListener('change', () => { boxes.forEach(b => { b.checked = all.checked; }); sync(); });
+
+        btn.addEventListener('click', async () => {
+            const ids = picked().map(b => b.value);
+            if (!ids.length) return;
+            busy = true; sync();
+            msg.className = 'bulk-msg';
+            msg.textContent = 'acking ' + ids.length + '…';
+            try {
+                const resp = await fetch('/api/threads/ack-bulk', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ thread_ids: ids }),
+                });
+                if (!resp.ok) {
+                    let detail = resp.status + ' ' + resp.statusText;
+                    try { const j = await resp.json(); if (j.detail) detail = JSON.stringify(j.detail); } catch (e) {}
+                    throw new Error(detail);
+                }
+                const out = (await resp.json()).results || [];
+                const count = s => out.filter(r => r.status === s).length;
+                const acked = count('acked') + count('already-acked');
+                const open = count('still-open'), gone = count('not-found');
+                msg.className = 'bulk-msg ' + (open || gone ? 'err' : 'ok');
+                msg.textContent = 'acked ' + acked + (open ? ', still open ' + open : '') + (gone ? ', not found ' + gone : '') + ' — reloading';
+                boxes.forEach(b => { b.checked = false; });
+                busy = false;
+                setTimeout(() => window.location.reload(), 900);
+            } catch (e) {
+                busy = false; sync();
+                msg.className = 'bulk-msg err';
+                msg.textContent = 'ack failed: ' + e.message;
+            }
+        });
+        sync();
+    })();
+</script>
 {% else %}
 <p class="empty">No threads yet.</p>
 {% endif %}

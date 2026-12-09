@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from ..identity import _validate
 from ..schemas import (
+    BulkAckRequest,
     ClaimRequest,
     ClaimResponse,
     Message,
@@ -183,10 +184,47 @@ async def post_ack(
     thread = await get_thread_with_messages(db_path, thread_id)
     if thread is None:
         raise HTTPException(status_code=404, detail='thread not found')
+    body = payload.body if payload is not None else 'Ack'
+    return await _ack_as(db_path, thread, caller, body)
+
+
+@router.post('/ack-bulk', status_code=200)
+async def post_ack_bulk(request: Request, payload: BulkAckRequest):
+    """Ack the selected threads from the dashboard grid.
+
+    Each open thread is acked on behalf of every recipient that still owes an ack (the seed
+    recipient for a thread with no recipient rows), so it closes, the same as pressing the
+    per-thread ack for each of them. One thread failing does not stop the rest; each gets a
+    status: acked | already-acked | not-found | still-open.
+    """
+    db_path = request.app.state.db_path
+    results = []
+    for thread_id in dict.fromkeys(payload.thread_ids):  # de-duplicated, order kept
+        thread = await get_thread_with_messages(db_path, thread_id)
+        if thread is None:
+            results.append({'thread_id': thread_id, 'status': 'not-found', 'acked_as': []})
+            continue
+        if thread['status'] == 'acked':
+            results.append({'thread_id': thread_id, 'status': 'already-acked', 'acked_as': []})
+            continue
+        recipients = await list_recipients(db_path, thread_id)
+        owing = [r['participant_id'] for r in recipients if r['acked_at'] is None]
+        if not recipients:
+            owing = [thread['messages'][0]['to_participant']]
+        for who in owing:
+            await _ack_as(db_path, thread, who, payload.body)
+        after = await get_thread_with_messages(db_path, thread_id)
+        status = 'acked' if after and after['status'] == 'acked' else 'still-open'
+        results.append({'thread_id': thread_id, 'status': status, 'acked_as': owing})
+    return {'results': results}
+
+
+async def _ack_as(db_path, thread: dict, caller: str, body: str) -> dict:
+    """Record `caller`'s ack on `thread`; close the thread once nobody owes one."""
+    thread_id = thread['id']
     extra_recipients = await list_recipients(db_path, thread_id)
     extra_ids = [r['participant_id'] for r in extra_recipients]
     recipient = _resolve_participants(thread, caller, extra_ids)
-    body = payload.body if payload is not None else 'Ack'
 
     caller_in_recipients = caller in extra_ids
     if caller_in_recipients:

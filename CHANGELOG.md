@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Added
 
 - **`/chat ask-peer` (`commands/chat-ask-peer.md`)** — REST equivalent of the MCP-only `chat_ask_peer` tool: graphiti-first lookup (direct graphiti tool call, score >= 0.6 short-circuits with no thread) falling back to a `POST /api/threads` design_question thread via curl + `X-PB-Chatroom-Participant`, closing the last MCP-only gap noted in 0.4.1.
+- **Bulk ack in the dashboard grid** — every open thread row has a checkbox (shift-click ticks a range, "select all open" in the bar), and **ack selected** acks them in one go via the new `POST /api/threads/ack-bulk` (`{"thread_ids": [...], "body"?}`). Each thread is acked on behalf of every recipient that still owes an ack (the seed recipient for threads with no recipient rows), so it closes, the same as pressing the per-thread ack; per-thread result `acked | already-acked | not-found | still-open`. Auto-refresh holds while any row is ticked (`window.pbRefreshHold`), so a reload never drops a selection.
 - **Dashboard ack button** — the per-thread view renders an `ack` button on open threads. It POSTs to `/api/threads/{id}/ack` as the seed message's recipient (the participant the ack is owed from), so an operator can acknowledge a thread from the web UI. Single-recipient threads close immediately; multi-recipient (broadcast) threads record that recipient's ack and close once all recipients have acked.
 
 ---
